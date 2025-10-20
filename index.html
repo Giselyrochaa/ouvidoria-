@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Árvore da Escuta Colaborativa</title>
+    <!-- Carrega Tailwind CSS para estilização fácil e responsiva -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Configuração da Fonte Inter -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f7f7;
+        }
+        /* Estilos personalizados para o mural */
+        #mural-container {
+            position: relative;
+            width: 100%;
+            height: 70vh; /* Altura responsiva */
+            max-height: 800px;
+            background-color: #e5e5e5;
+            overflow: hidden;
+            border: 4px solid #4a4a4a;
+            border-radius: 12px;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.15);
+            touch-action: none; /* Previne o scroll da tela ao arrastar no touch */
+        }
+        .note {
+            position: absolute;
+            padding: 8px 12px;
+            border-radius: 8px;
+            box-shadow: 2px 2px 5px rgba(0,0,0,0.2);
+            font-size: 0.875rem;
+            font-weight: 600;
+            color: #1a1a1a;
+            max-width: 120px;
+            text-align: center;
+            cursor: grab;
+            transition: transform 0.1s ease;
+            z-index: 10;
+        }
+        .note.dragging {
+            cursor: grabbing;
+            box-shadow: 4px 4px 10px rgba(0,0,0,0.3);
+            z-index: 50;
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-8 flex flex-col lg:flex-row gap-6">
+
+    <!-- Painel de Entrada de Notas (Fixo) -->
+    <div class="lg:w-1/3 w-full p-6 bg-white rounded-xl shadow-lg h-fit order-2 lg:order-1">
+        <h2 class="text-2xl font-bold text-gray-800 mb-4">Colar Nova Percepção</h2>
+        <p class="text-sm text-gray-500 mb-4">Árvore da Escuta (ID do Usuário: <span id="user-id-display" class="font-mono text-xs bg-gray-100 p-1 rounded">Carregando...</span>)</p>
+
+        <form id="note-form" class="space-y-4">
+            <div>
+                <label for="note-text" class="block text-sm font-medium text-gray-700">Sua percepção, ideia ou palavra-chave</label>
+                <textarea id="note-text" required rows="3" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-2 border" placeholder="Ex: Comunicação clara"></textarea>
+            </div>
+            <div>
+                <label for="note-color" class="block text-sm font-medium text-gray-700">Tipo de Contribuição (Cor da Folha)</label>
+                <select id="note-color" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500 p-2 border">
+                    <option value="#4ade80" selected class="bg-green-400">Verde - Elogios e Sugestões</option>
+                    <option value="#f87171" class="bg-red-300">Vermelho - Críticas Construtivas</option>
+                    <option value="#60a5fa" class="bg-blue-300">Azul - Dúvidas</option>
+                </select>
+            </div>
+            <button type="submit" id="submit-button" class="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 transition duration-150 ease-in-out">
+                Colar Folha
+            </button>
+        </form>
+    </div>
+
+    <!-- Container da Árvore Digital (Mural) -->
+    <div class="lg:w-2/3 w-full order-1 lg:order-2">
+        <h2 class="text-2xl font-bold text-gray-800 mb-4">Árvore da Escuta (Mural Interativo)</h2>
+        <div id="mural-container">
+            <div id="loading-message" class="absolute inset-0 flex items-center justify-center text-xl font-semibold text-gray-600 bg-gray-50 bg-opacity-80 z-50">
+                Carregando Mural...
+            </div>
+            
+            <!-- Desenho Simples da Árvore (para contexto) -->
+            <!-- Tronco (simples retângulo marrom) -->
+            <div class="absolute bottom-0 left-1/2 transform -translate-x-1/2 w-16 h-32 bg-yellow-900 rounded-t-lg z-0 md:w-24 md:h-48"></div>
+            
+            <!-- Nome no Tronco (NOVO ELEMENTO) -->
+            <div class="absolute bottom-16 left-1/2 transform -translate-x-1/2 text-white font-bold text-sm text-center w-24 p-1 bg-yellow-950/70 rounded z-10 md:text-base">
+                Instituto Evereste
+            </div>
+
+            <!-- Copa (simples círculo verde grande) -->
+            <div class="absolute top-[10%] left-1/2 transform -translate-x-1/2 w-[60%] h-[60%] bg-green-600 rounded-full opacity-70 blur-md z-0"></div>
+            <div class="absolute top-[15%] left-1/2 transform -translate-x-1/2 w-[50%] h-[50%] bg-green-500 rounded-full opacity-70 blur-sm z-0"></div>
+            <div class="absolute top-[20%] left-1/2 transform -translate-x-1/2 w-[40%] h-[40%] bg-green-700 rounded-full opacity-70 z-0"></div>
+            
+            <!-- As notas (leaves) serão inseridas aqui via JS -->
+            <div id="notes-display" class="absolute inset-0"></div>
+        </div>
+    </div>
+
+    <!-- Scripts do Firebase e Lógica da Aplicação -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection, query, addDoc, serverTimestamp, updateDoc, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Variáveis globais (obrigatórias)
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        
+        // Configuração do Firebase fornecida pelo usuário
+        const firebaseConfig = {
+            apiKey: "AIzaSyBZRO5CPPJVga8jG1sUaJpwmIaf4OR5NuE",
+            authDomain: "acao-ouvidoria.firebaseapp.com",
+            projectId: "acao-ouvidoria",
+            storageBucket: "acao-ouvidoria.firebasestorage.app",
+            messagingSenderId: "1068670370747",
+            appId: "1:1068670370747:web:1187cac7d42837ca67fa9e",
+            measurementId: "G-DCV6NE93DZ"
+        };
+        
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db;
+        let auth;
+        let userId = 'anon';
+        const notesRefPath = `artifacts/${appId}/public/data/listening_tree_notes`;
+
+        // Elementos do DOM
+        const notesDisplay = document.getElementById('notes-display');
+        const form = document.getElementById('note-form');
+        const noteText = document.getElementById('note-text');
+        const noteColor = document.getElementById('note-color');
+        const muralContainer = document.getElementById('mural-container');
+        const loadingMessage = document.getElementById('loading-message');
+        const userIdDisplay = document.getElementById('user-id-display');
+
+        // Estado do Drag
+        let isDragging = false;
+        let currentNoteId = null;
+        let offsetX, offsetY;
+
+        /**
+         * Inicializa o Firebase e a Autenticação
+         */
+        async function initializeFirebase() {
+            try {
+                // Log de debug para o Firebase
+                setLogLevel('debug');
+                
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+                auth = getAuth(app);
+
+                // FIX: Autenticação: Como uma configuração customizada (firebaseConfig) foi fornecida,
+                // e para evitar o erro 'auth/custom-token-mismatch' com o token do ambiente,
+                // fazemos o login anônimo diretamente no projeto do usuário, que é o necessário 
+                // para o acesso público às regras do Firestore.
+                await signInAnonymously(auth);
+
+                // Espera pelo estado de autenticação para obter o userId
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        userId = user.uid;
+                        userIdDisplay.textContent = userId;
+                        // Depois de autenticado, inicia a escuta do Firestore
+                        startListeningForNotes();
+                        loadingMessage.classList.add('hidden');
+                    } else {
+                        // Se for deslogado, volta para anônimo (não deve acontecer no Canvas)
+                        userIdDisplay.textContent = 'Anônimo (Erro)';
+                    }
+                });
+            } catch (error) {
+                console.error("Erro na inicialização ou autenticação do Firebase:", error);
+                userIdDisplay.textContent = 'Erro de Auth';
+                loadingMessage.textContent = "Erro ao carregar o mural: Verifique o console.";
+            }
+        }
+
+        /**
+         * Gera posições x e y aleatórias (em porcentagem) para uma nova nota.
+         * Garante que a nota caia dentro da área principal da árvore (cerca de 5% a 95%).
+         */
+        function getRandomPosition() {
+            // Posição x entre 5% e 95%
+            const x = Math.floor(Math.random() * 90) + 5;
+            // Posição y entre 5% e 80% (para evitar a parte inferior da tela e o tronco)
+            const y = Math.floor(Math.random() * 75) + 5;
+            return { x, y };
+        }
+
+        /**
+         * Envia uma nova nota (folha) para o Firestore.
+         * @param {Event} e 
+         */
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+
+            const text = noteText.value.trim();
+            const color = noteColor.value;
+
+            if (text === "") {
+                console.warn("O texto da nota não pode estar vazio.");
+                return;
+            }
+
+            const { x, y } = getRandomPosition();
+
+            const newNote = {
+                text: text,
+                color: color,
+                x: x, // Posição X em %
+                y: y, // Posição Y em %
+                userId: userId,
+                timestamp: serverTimestamp() // Garante ordenação
+            };
+
+            try {
+                await addDoc(collection(db, notesRefPath), newNote);
+                noteText.value = ''; // Limpa o input após o sucesso
+                console.log("Nota adicionada com sucesso.");
+            } catch (error) {
+                console.error("Erro ao adicionar nota ao Firestore:", error);
+            }
+        });
+
+        /**
+         * Renderiza uma única nota no DOM.
+         * @param {Object} note - O documento da nota do Firestore.
+         */
+        function renderNote(note) {
+            let noteElement = document.getElementById(note.id);
+            
+            if (!noteElement) {
+                // Cria o elemento se ele não existir
+                noteElement = document.createElement('div');
+                noteElement.id = note.id;
+                noteElement.classList.add('note');
+                noteElement.setAttribute('data-user-id', note.userId);
+                notesDisplay.appendChild(noteElement);
+
+                // Adiciona listeners de drag/touch
+                noteElement.addEventListener('mousedown', startDrag);
+                noteElement.addEventListener('touchstart', startDrag);
+            }
+            
+            // Atualiza o conteúdo e a posição
+            noteElement.textContent = note.text;
+            noteElement.style.backgroundColor = note.color;
+            noteElement.style.left = `${note.x}%`;
+            noteElement.style.top = `${note.y}%`;
+
+            // Indica notas do usuário atual
+            if (note.userId === userId) {
+                noteElement.classList.add('border-2', 'border-indigo-800');
+            } else {
+                noteElement.classList.remove('border-2', 'border-indigo-800');
+            }
+        }
+
+        /**
+         * Inicia a escuta em tempo real do Firestore.
+         */
+        function startListeningForNotes() {
+            // Cria a query da coleção
+            const q = query(collection(db, notesRefPath));
+
+            // Escuta em tempo real
+            onSnapshot(q, (snapshot) => {
+                snapshot.docChanges().forEach((change) => {
+                    const note = { id: change.doc.id, ...change.doc.data() };
+
+                    if (change.type === "added" || change.type === "modified") {
+                        renderNote(note);
+                    }
+                    if (change.type === "removed") {
+                        const elementToRemove = document.getElementById(note.id);
+                        if (elementToRemove) {
+                            elementToRemove.remove();
+                        }
+                    }
+                });
+            }, (error) => {
+                console.error("Erro ao escutar o Firestore:", error);
+                loadingMessage.textContent = "Erro de conexão em tempo real.";
+            });
+        }
+
+        // --- Lógica de Arrastar e Soltar (Drag & Drop) ---
+
+        /**
+         * Normaliza as coordenadas do evento (mouse ou touch).
+         */
+        function getCoords(e) {
+            if (e.touches) {
+                return { x: e.touches[0].clientX, y: e.touches[0].clientY };
+            }
+            return { x: e.clientX, y: e.clientY };
+        }
+
+        /**
+         * Inicia o processo de arrastar
+         */
+        function startDrag(e) {
+            const targetNote = e.currentTarget;
+            
+            // Só permite arrastar notas criadas por este usuário
+            if (targetNote.getAttribute('data-user-id') !== userId) {
+                console.log("Apenas suas notas podem ser movidas.");
+                return;
+            }
+
+            // Impede a seleção de texto e o scroll da tela no touch
+            e.preventDefault();
+            e.stopPropagation();
+
+            isDragging = true;
+            currentNoteId = targetNote.id;
+            targetNote.classList.add('dragging');
+
+            // Calcula o deslocamento do cursor dentro da nota
+            const coords = getCoords(e);
+            offsetX = coords.x - targetNote.getBoundingClientRect().left;
+            offsetY = coords.y - targetNote.getBoundingClientRect().top;
+
+            // Adiciona listeners globais para o movimento e fim
+            document.addEventListener('mousemove', dragMove);
+            document.addEventListener('mouseup', dragEnd);
+            document.addEventListener('touchmove', dragMove);
+            document.addEventListener('touchend', dragEnd);
+        }
+
+        /**
+         * Move a nota enquanto arrasta
+         */
+        function dragMove(e) {
+            if (!isDragging || !currentNoteId) return;
+            
+            e.preventDefault(); // Evita scroll
+
+            const currentNote = document.getElementById(currentNoteId);
+            if (!currentNote) return;
+
+            const muralRect = muralContainer.getBoundingClientRect();
+            const noteRect = currentNote.getBoundingClientRect();
+            const coords = getCoords(e);
+
+            // Nova posição em pixels
+            let newX = coords.x - muralRect.left - offsetX;
+            let newY = coords.y - muralRect.top - offsetY;
+
+            // Limita a posição para ficar dentro do mural
+            newX = Math.max(0, Math.min(newX, muralRect.width - noteRect.width));
+            newY = Math.max(0, Math.min(newY, muralRect.height - noteRect.height));
+
+            currentNote.style.left = `${newX}px`;
+            currentNote.style.top = `${newY}px`;
+        }
+
+        /**
+         * Finaliza o arrasto e salva a nova posição no Firestore.
+         */
+        function dragEnd(e) {
+            if (!isDragging || !currentNoteId) return;
+
+            isDragging = false;
+            const currentNote = document.getElementById(currentNoteId);
+            if (currentNote) {
+                currentNote.classList.remove('dragging');
+                
+                // Converte a posição final de pixels para porcentagem
+                const muralRect = muralContainer.getBoundingClientRect();
+                const noteRect = currentNote.getBoundingClientRect();
+
+                // Calcula a posição em % (com base no canto superior esquerdo da nota)
+                const finalX = (noteRect.left - muralRect.left) / muralRect.width * 100;
+                const finalY = (noteRect.top - muralRect.top) / muralRect.height * 100;
+
+                // Atualiza o Firestore (apenas se houver uma mudança significativa)
+                updateNotePosition(currentNoteId, finalX, finalY);
+            }
+
+            // Remove listeners globais
+            document.removeEventListener('mousemove', dragMove);
+            document.removeEventListener('mouseup', dragEnd);
+            document.removeEventListener('touchmove', dragMove);
+            document.removeEventListener('touchend', dragEnd);
+            
+            currentNoteId = null;
+        }
+
+        /**
+         * Atualiza as coordenadas da nota no Firestore.
+         */
+        async function updateNotePosition(id, x, y) {
+            try {
+                const noteDocRef = doc(db, notesRefPath, id);
+                await updateDoc(noteDocRef, {
+                    x: Math.round(x * 10) / 10, // Arredonda para 1 casa decimal
+                    y: Math.round(y * 10) / 10
+                });
+            } catch (error) {
+                console.error("Erro ao atualizar a posição da nota:", error);
+            }
+        }
+
+        // Inicia a aplicação no carregamento da janela
+        window.onload = initializeFirebase;
+
+    </script>
+</body>
+</html>
